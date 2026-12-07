@@ -1,6 +1,7 @@
 """Datos ficticios para pruebas manuales, nunca para producción.
 Ejecutar: python -m src.scripts.cargar_demo --confirmar
-No envía correos ni modifica registros existentes.
+No envía correos ni reemplaza contraseñas existentes. Repara únicamente
+los correos .invalid de registros identificados por el UUID del seed.
 """
 import argparse
 import asyncio
@@ -18,10 +19,23 @@ from src.carreras.modelos import CarreraORM
 from src.inscripcion.infraestructura.cohortes_modelos import CohorteORM
 from src.inscripcion.infraestructura.orm_modelos import LegajoORM, ContadorInscripcionORM
 from src.conduccion.modelos import GestionLegajoORM
-from src.conduccion.servicio import generar_numero_legajo
+from src.conduccion.servicio import asignar_legajo_personal
 from src.seminarios.infraestructura.orm_modelos import SeminarioORM, InscripcionSeminarioORM, AsistenciaClaseORM
 
 NAMESPACE = UUID('8fcd8410-8ed4-4e9b-83b9-a8c600352db2')
+
+
+def correo_demo(ident):
+    # example.com es un dominio reservado y aceptado por EmailStr en el login.
+    return f'{ident}@demo.example.com'
+
+
+def reparar_correo_demo(objeto, ident):
+    anterior = f'{ident}@demo.example.invalid'
+    if objeto.correo_electronico == anterior:
+        objeto.correo_electronico = correo_demo(ident)
+    if getattr(objeto, 'correo_alternativo', None) == f'alternativo.{anterior}':
+        objeto.correo_alternativo = f'alternativo.{correo_demo(ident)}'
 
 
 def uid(clave):
@@ -61,13 +75,15 @@ async def cargar():
                 roles[nombre] = rol.id
 
             async def cuenta(ident, nombre, apellido, dni, rol):
-                correo = f'{ident}@demo.example.invalid'
+                correo = correo_demo(ident)
                 usuario, nuevo = await obtener_o_crear(db, UsuarioORM, 'usuario:'+ident,
                     nombre=nombre, apellido=apellido, dni=dni, correo_electronico=correo,
                     rol_id=roles[rol], activo=True, debe_cambiar_contrasena=False,
                     contrasena_hash=hash_password(clave))
                 if nuevo:
                     accesos.append((rol, correo))
+                else:
+                    reparar_correo_demo(usuario, ident)
                 return usuario
 
             for i, rol in enumerate(('ADMIN', 'COORDINADOR', 'CPR'), 1):
@@ -99,7 +115,7 @@ async def cargar():
                 for a in range(1, 7):
                     ident = f'alumno{c:02}{a:02}'
                     dni = f'99{c:02}{a:04}'
-                    correo = f'{ident}@demo.example.invalid'
+                    correo = correo_demo(ident)
                     estado = ('ACTIVO' if a != 4 else 'EN_RIESGO') if a <= 4 else ('PENDIENTE' if a == 5 else 'OBSERVADO')
                     legajo = await db.get(LegajoORM, uid('legajo:'+ident))
                     if legajo is None:
@@ -115,12 +131,15 @@ async def cargar():
                             ciudad='La Plata', titulo_anterior='Ingeniería', universidad_anterior='UTN',
                             forma_conocio_ofertas='Sitio web', motivos_cursar='Prueba académica local', solicitud_beca=None)
                         matriculado = a <= 4
-                        db.add(GestionLegajoORM(legajo_id=legajo.id, datos_verificados=matriculado,
-                            numero_legajo=await generar_numero_legajo(db, cohorte.id) if matriculado else None,
+                        gestion = GestionLegajoORM(legajo_id=legajo.id, datos_verificados=matriculado,
                             fecha_aprobacion=ahora if matriculado else None, fecha_matricula=ahora if matriculado else None,
                             observaciones='Demo: documentación pendiente de revisión.' if a == 6 else None,
-                            documentacion_a_corregir=[]))
+                            documentacion_a_corregir=[])
+                        db.add(gestion)
+                        if matriculado:
+                            await asignar_legajo_personal(db, legajo, gestion)
                         await db.flush()
+                    reparar_correo_demo(legajo, ident)
                     if a <= 4 and legajo.estado in ('ACTIVO', 'EN_RIESGO'):
                         await cuenta(ident, legajo.nombre, legajo.apellido, legajo.dni_pasaporte, 'ALUMNO')
                         for s, sem in enumerate(seminarios[:2], 1):

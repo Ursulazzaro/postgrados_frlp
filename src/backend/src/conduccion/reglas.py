@@ -18,6 +18,7 @@ class AccionLegajo(str, Enum):
     RECHAZAR = "RECHAZAR"
     MATRICULAR = "MATRICULAR"
     DAR_BAJA = "DAR_BAJA"
+    GRADUAR = "GRADUAR"
 
 class Semaforo(str, Enum):
     SIN_EVALUAR = "SIN_EVALUAR"
@@ -47,8 +48,17 @@ class ResultadoSemaforo:
     motivo: str
 
 TRANSICIONES = {
+    AccionLegajo.GRADUAR: {
+        "ACTIVO": "GRADUADO",
+        "EN_RIESGO": "GRADUADO",
+    },
     AccionLegajo.REVISAR: {
         "PENDIENTE": "EN_REVISION",
+        "OBSERVADO": "EN_REVISION",
+        "RECHAZADO": "EN_REVISION",
+        "COMPLETADO": "EN_REVISION",
+        "VENCIDO": "EN_REVISION",
+        "BAJA": "EN_REVISION",
     },
     AccionLegajo.OBSERVAR: {
         "EN_REVISION": "OBSERVADO",
@@ -65,6 +75,7 @@ TRANSICIONES = {
     AccionLegajo.DAR_BAJA: {
         "ACTIVO": "BAJA",
         "EN_RIESGO": "BAJA",
+        **{estado: "BAJA" for estado in ("PENDIENTE", "EN_REVISION", "OBSERVADO", "COMPLETADO", "RECHAZADO", "VENCIDO")},
     },
 }
 
@@ -126,14 +137,14 @@ def exigir_coordinador(rol: str, activo: bool) -> None:
         activo=activo,
         roles_permitidos={"COORDINADOR"},
     )
-    
+
 def exigir_cpr(rol: str, activo: bool) -> None:
     exigir_rol(
         rol=rol,
         activo=activo,
         roles_permitidos={"CPR"},
     )
-    
+
 def validar_cambio_estado(
     *,
     estado_actual: str,
@@ -197,6 +208,11 @@ def validar_cambio_estado(
     ):
         raise ReglaNegocioError(
             "Debe indicar el motivo de la baja."
+        )
+
+    if accion == AccionLegajo.GRADUAR and comentario_limpio is None:
+        raise ReglaNegocioError(
+            "Debe indicar el motivo o la referencia de aprobación de la graduación."
         )
 
     if accion == AccionLegajo.APROBAR:

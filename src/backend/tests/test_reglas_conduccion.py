@@ -58,6 +58,26 @@ def test_normaliza_tipo_carrera():
     ) == "ESPECIALIZACION"
 
 
+@pytest.mark.parametrize("estado", ["PENDIENTE", "OBSERVADO", "COMPLETADO", "BAJA", "GRADUADO"])
+def test_graduacion_rechaza_estados_no_academicos_o_ya_graduados(estado):
+    with pytest.raises(ReglaNegocioError):
+        validar_cambio_estado(**argumentos_cambio(estado_actual=estado,
+            accion=AccionLegajo.GRADUAR, comentario="Resolución 12/2026"))
+
+
+@pytest.mark.parametrize("comentario", [None, "", "   "])
+def test_graduacion_exige_motivo(comentario):
+    with pytest.raises(ReglaNegocioError, match="graduación"):
+        validar_cambio_estado(**argumentos_cambio(estado_actual="ACTIVO",
+            accion=AccionLegajo.GRADUAR, comentario=comentario))
+
+
+def test_graduacion_no_es_automatica():
+    from src.inscripcion.aplicacion.workflow_legajo import validar_transicion_legajo
+    assert not validar_transicion_legajo("ACTIVO", "GRADUADO", "sistema")
+    assert validar_transicion_legajo("ACTIVO", "GRADUADO", "coordinador")
+
+
 @pytest.mark.parametrize(
     "estado,accion,nuevo",
     [
@@ -143,8 +163,6 @@ def test_cambio_rechaza_usuario_inactivo():
         ("BORRADOR", AccionLegajo.REVISAR),
         ("PENDIENTE", AccionLegajo.APROBAR),
         ("RECHAZADO", AccionLegajo.MATRICULAR),
-        ("COMPLETADO", AccionLegajo.DAR_BAJA),
-        ("BAJA", AccionLegajo.REVISAR),
     ],
 )
 def test_transiciones_invalidas(estado, accion):
@@ -545,3 +563,12 @@ def test_otros_roles_no_modifican_tesis(rol):
 def test_cpr_inactivo_no_modifica_tesis():
     with pytest.raises(PermisoDenegadoError):
         exigir_cpr("CPR", False)
+
+@pytest.mark.parametrize("estado", ["OBSERVADO", "RECHAZADO", "COMPLETADO", "VENCIDO"])
+def test_reabrir_inscripcion(estado):
+    cambio = validar_cambio_estado(**argumentos_cambio(estado_actual=estado))
+    assert cambio.estado_nuevo == "EN_REVISION"
+
+@pytest.mark.parametrize("estado", ["PENDIENTE", "EN_REVISION", "OBSERVADO", "COMPLETADO", "RECHAZADO", "VENCIDO"])
+def test_baja_desde_admision(estado):
+    assert validar_cambio_estado(**argumentos_cambio(estado_actual=estado, accion=AccionLegajo.DAR_BAJA, comentario="Solicitud de baja")).estado_nuevo == "BAJA"
